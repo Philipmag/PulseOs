@@ -21,7 +21,15 @@ const schema = z.object({
   MODEL_PRIMARY: z.string().default("claude-sonnet-4-6"),
   MODEL_SECONDARY: z.string().default("gpt-4o"),
   MODEL_EMBEDDING: z.string().default("text-embedding-3-large"),
-  EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(1536),
+  // pgvector ANN indexes (ivfflat/hnsw) cap at 2000 dimensions — see
+  // packages/database/NOTES.md. A larger value would boot fine and then fail
+  // every embedding insert, so reject it here instead of at runtime.
+  EMBEDDING_DIMENSIONS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(2000, "EMBEDDING_DIMENSIONS must be <= 2000 (pgvector ANN index limit)")
+    .default(1536),
 
   // Encryption — required in production (Security Requirements / Execution Rule #4).
   ENCRYPTION_KEY: z.string().optional(),

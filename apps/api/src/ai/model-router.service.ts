@@ -159,7 +159,16 @@ export class ModelRouter {
     } catch {
       // Best-effort: grab the outermost JSON object/array.
       const match = cleaned.match(/[{[][\s\S]*[}\]]/);
-      if (match) return JSON.parse(match[0]) as T;
+      if (match) {
+        // Previously this second JSON.parse() was unguarded, so unparseable
+        // model output surfaced as a raw SyntaxError instead of the
+        // "did not return parseable JSON" error callers expect.
+        try {
+          return JSON.parse(match[0]) as T;
+        } catch {
+          // Fall through to the error below.
+        }
+      }
       throw new Error("Model did not return parseable JSON.");
     }
   }

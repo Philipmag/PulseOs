@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -46,5 +47,12 @@ export class StorageService {
     const bytes = await res.Body?.transformToByteArray();
     if (!bytes) throw new Error(`Empty object at ${key}`);
     return Buffer.from(bytes);
+  }
+
+  /** Delete one object. Idempotent: S3 does not error if the key is absent. */
+  async delete(key: string): Promise<void> {
+    await this.client.send(
+      new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
   }
 }

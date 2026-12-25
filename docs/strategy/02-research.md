@@ -30,30 +30,30 @@ Ocoya, Social Agent, Klipsy.
 
 ## The 20 factors
 
-"Before" is this repo at the start of the work.
+"Before" is this repo at the start of the work, "Now" at the end.
 
-| # | What makes products here win | Evidence | Before |
-| ---: | --- | --- | --- |
-| 1 | The whole loop closes without glue | Blaze sells exactly this [V] | Missing |
-| 2 | Value within minutes from a URL | Pomelli, Blaze and Okara all start there [V] | Needs Docker, 2+ keys, and still fails |
-| 3 | Output does not read as generic AI | 47% of go-to-market teams name voice and quality as a top challenge [S] | Missing |
-| 4 | Voice is earned, not assumed | Only 6% of 350 US small business owners highly trust AI with their brand voice (Bluehost, June 2026) [S] | Tone adjectives only |
-| 5 | Facts are right | Accuracy was owners' top concern at 32% in the same study [S]; only 54% of marketers fact-check AI content [S] | Missing |
-| 6 | A human approves before anything goes out | Okara, Blaze and Postiz are all approval-first [V] | Missing |
-| 7 | Edits teach the system | Blaze learns from edits [V] | Column exists, unused |
-| 8 | Results teach the system | Blaze [V]; Postiz only via an agent [V] | Tables exist, unused |
-| 9 | Results mean clicks and customers, not likes | No scored competitor documents conversions driving content | Missing |
-| 10 | Broad channel coverage | Postiz 14-30+, Buffer about 12 [S] | Zero |
-| 11 | Publishing never doubles or silently fails | The basic promise of a scheduler; inferred, not cited | Missing |
-| 12 | Consistency over volume | Buffer, 100K+ users over 26 weeks: consistency tracks with engagement [V] | Missing |
-| 13 | One clear next action, not a list of tactics | Repeated founder complaint [S] | Missing |
-| 14 | Grounded in what customers really say | Generic output traced to thin context [S] | Table exists, unused |
-| 15 | Works from other AI tools (MCP) | Buffer, Postiz and Okara all ship one [V] | Missing |
-| 16 | Open and self-hostable | Postiz's 44K stars [D] | MIT licence, but does not run |
-| 17 | Fair price, no charge for bad drafts | Blaze reviewers complain about paid regenerations [S] | No product |
-| 18 | Retention | AI tools under $50/mo keep 23% of revenue a year; over $250, 70% (ChartMogul) [S] | Nothing to retain |
-| 19 | Replying, not only posting | Buffer: replies go with 30% more engagement on LinkedIn, 42% on Threads; correlation [V] | Missing |
-| 20 | Safe with accounts and data | Holding posting tokens for many brands | Every endpoint is open |
+| # | What makes products here win | Evidence | Before | Now |
+| ---: | --- | --- | --- | --- |
+| 1 | The whole loop closes without glue | Blaze sells exactly this [V] | Missing | Done |
+| 2 | Value within minutes from a URL | Pomelli, Blaze and Okara all start there [V] | Needs Docker, 2+ keys, and still fails | Done once the server runs |
+| 3 | Output does not read as generic AI | 47% of go-to-market teams name voice and quality as a top challenge [S] | Missing | Checks and clichés list; not judged with a real model |
+| 4 | Voice is earned, not assumed | Only 6% of 350 US small business owners highly trust AI with their brand voice (Bluehost, June 2026) [S] | Tone adjectives only | Voice rules, plus examples from your edits |
+| 5 | Facts are right | Accuracy was owners' top concern at 32% in the same study [S]; only 54% of marketers fact-check AI content [S] | Missing | Numbers and quotes checked against your material |
+| 6 | A human approves before anything goes out | Okara, Blaze and Postiz are all approval-first [V] | Missing | Done |
+| 7 | Edits teach the system | Blaze learns from edits [V] | Column exists, unused | Done |
+| 8 | Results teach the system | Blaze [V]; Postiz only via an agent [V] | Tables exist, unused | Done |
+| 9 | Results mean clicks and customers, not likes | No scored competitor documents conversions driving content | Missing | Done |
+| 10 | Broad channel coverage | Postiz 14-30+, Buffer about 12 [S] | Zero | 9, untested live; X and Instagram by webhook |
+| 11 | Publishing never doubles or silently fails | The basic promise of a scheduler; inferred, not cited | Missing | Done |
+| 12 | Consistency over volume | Buffer, 100K+ users over 26 weeks: consistency tracks with engagement [V] | Missing | **Not done** |
+| 13 | One clear next action, not a list of tactics | Repeated founder complaint [S] | Missing | Done: the Today page |
+| 14 | Grounded in what customers really say | Generic output traced to thin context [S] | Table exists, unused | Done |
+| 15 | Works from other AI tools (MCP) | Buffer, Postiz and Okara all ship one [V] | Missing | Done |
+| 16 | Open and self-hostable | Postiz's 44K stars [D] | MIT licence, but does not run | Done |
+| 17 | Fair price, no charge for bad drafts | Blaze reviewers complain about paid regenerations [S] | No product | Free; no hosted plan |
+| 18 | Retention | AI tools under $50/mo keep 23% of revenue a year; over $250, 70% (ChartMogul) [S] | Nothing to retain | **Unknown until there are users** |
+| 19 | Replying, not only posting | Buffer: replies go with 30% more engagement on LinkedIn, 42% on Threads; correlation [V] | Missing | **Not done** |
+| 20 | Safe with accounts and data | Holding posting tokens for many brands | Every endpoint is open | Done |
 
 ## Defects found by running the repo
 
@@ -63,6 +63,8 @@ These were checked by running the code, not by reading it.
   table that nothing creates.
 - `.env` is never read. The app stops with `DATABASE_URL: Required` when the
   README's steps are followed.
+- The app would still stop after that: `main.ts` turns on Nest's `ValidationPipe`,
+  which needs `class-validator`, and that was never installed.
 - Brand creation defaults to a user id that does not exist.
 - Any caller can read or change any brand.
 - With only an Anthropic key the app boots, then every brand build fails,

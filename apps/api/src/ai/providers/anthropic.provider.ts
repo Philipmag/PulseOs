@@ -1,67 +1,45 @@
-import type { ChatMessage, CompletionResult, ModelProvider } from "../ai.types.js";
+import type { ChatMessage, ModelProvider, ProviderResult } from "../ai.types.js";
+import { postJson } from "./http.js";
 
 /**
- * Anthropic Messages API adapter. Uses fetch directly so no vendor SDK leaks
- * into the codebase — the ModelRouter is the only consumer.
+ * Anthropic Messages API adapter. Sampling parameters are left out on purpose:
+ * current Claude models reject them.
  */
 export class AnthropicProvider implements ModelProvider {
   readonly name = "anthropic";
-  private readonly endpoint = "https://api.anthropic.com/v1/messages";
 
-  constructor(private readonly apiKey: string) {}
+  constructor(
+    private readonly apiKey: string,
+    private readonly base: string,
+  ) {}
 
-  async complete(
-    model: string,
-    messages: ChatMessage[],
-    opts: { maxTokens: number; temperature: number },
-  ): Promise<Omit<CompletionResult, "task" | "promptHash">> {
-    // Anthropic takes `system` separately from the message list.
+  async complete(model: string, messages: ChatMessage[], maxTokens: number): Promise<ProviderResult> {
     const system = messages
       .filter((m) => m.role === "system")
       .map((m) => m.content)
       .join("\n\n");
-    const turns = messages
-      .filter((m) => m.role !== "system")
-      .map((m) => ({ role: m.role, content: m.content }));
-
-    const res = await fetch(this.endpoint, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": this.apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: opts.maxTokens,
-        temperature: opts.temperature,
-        ...(system ? { system } : {}),
-        messages: turns,
-      }),
-    });
-
-    if (!res.ok) {
-      const body = await res.text();
-      throw new Error(`Anthropic ${res.status}: ${body.slice(0, 500)}`);
-    }
-
-    const data = (await res.json()) as {
+    const data = await postJson<{
       content: Array<{ type: string; text?: string }>;
+      stop_reason: string | null;
       usage: { input_tokens: number; output_tokens: number };
-    };
-    const text = data.content
-      .filter((b) => b.type === "text")
-      .map((b) => b.text ?? "")
-      .join("");
-
+    }>(
+      "Anthropic",
+      `${this.base}/v1/messages`,
+      { "x-api-key": this.apiKey, "anthropic-version": "2023-06-01" },
+      {
+        model,
+        max_tokens: maxTokens,
+        ...(system ? { system } : {}),
+        messages: messages.filter((m) => m.role !== "system"),
+      },
+    );
+    if (data.stop_reason === "refusal") throw new Error("The model declined this request.");
+    if (data.stop_reason === "max_tokens") throw new Error("The model ran out of room before finishing.");
     return {
-      text,
+      text: data.content.map((b) => (b.type === "text" ? (b.text ?? "") : "")).join(""),
       model,
       provider: this.name,
-      usage: {
-        inputTokens: data.usage.input_tokens,
-        outputTokens: data.usage.output_tokens,
-      },
+      usage: { inputTokens: data.usage.input_tokens, outputTokens: data.usage.output_tokens },
     };
   }
 }

@@ -18,7 +18,7 @@ export class BrandBrainQueueService {
     const job = await this.queue.add(
       initial ? JOBS.BRAND_BRAIN_INITIAL_BUILD : JOBS.BRAND_BRAIN_UPDATE,
       payload,
-      { jobId: `brand-brain:${brandId}:${Date.now()}` },
+      { jobId: `brand-brain-${brandId}-${Date.now()}` },
     );
     return job.id ?? "";
   }

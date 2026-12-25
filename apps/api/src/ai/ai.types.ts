@@ -4,6 +4,7 @@
  * model runs it. Adding a task here is how you introduce new AI-backed features.
  */
 export type TaskType =
+  | "brand_profile" // structured facts from the website → primary
   | "brand_summary" // long-context synthesis of the Brand Brain → primary
   | "audience_extraction" // structured insight extraction from scraped text
   | "opportunity_reasoning"
@@ -23,8 +24,8 @@ export interface ChatMessage {
 export interface CompletionRequest {
   task: TaskType;
   messages: ChatMessage[];
+  /** Includes any thinking the model does before it answers. */
   maxTokens?: number;
-  temperature?: number;
   /** Force a specific tier, overriding the task→tier default. */
   tierOverride?: ModelTier;
 }
@@ -37,6 +38,8 @@ export interface CompletionResult {
   /** SHA-256 of the fully rendered prompt — persisted to content_items.generation_prompt_hash. */
   promptHash: string;
 }
+
+export type ProviderResult = Omit<CompletionResult, "promptHash">;
 
 export interface EmbeddingResult {
   vectors: number[][];
@@ -53,7 +56,7 @@ export interface ModelProvider {
   complete(
     model: string,
     messages: ChatMessage[],
-    opts: { maxTokens: number; temperature: number },
-  ): Promise<Omit<CompletionResult, "task" | "promptHash">>;
+    maxTokens: number,
+  ): Promise<ProviderResult>;
   embed?(model: string, inputs: string[], dimensions: number): Promise<number[][]>;
 }

@@ -5,7 +5,7 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { StorageService } from "../storage/storage.service.js";
 import { classifyFileType } from "./file-type.js";
 
-const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25MB per file (spec)
+export const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25MB per file (spec)
 
 /**
  * Strip path separators, control characters and other characters that are

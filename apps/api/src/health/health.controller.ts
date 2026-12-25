@@ -1,6 +1,10 @@
 import { Controller, Get, ServiceUnavailableException } from "@nestjs/common";
+import { SkipThrottle } from "@nestjs/throttler";
+import { Public } from "../auth/auth.types.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 
+@Public()
+@SkipThrottle()
 @Controller("health")
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}

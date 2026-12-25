@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@pulseos/database";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { ModelRouter } from "../ai/model-router.service.js";
@@ -12,13 +12,10 @@ import {
 export interface BrandContext {
   brandId: string;
   summary: string | null;
-  relevantChunks: Array<{ content: string; score: number; metadata: unknown }>;
+  relevantChunks: Array<{ content: string; score: number; metadata: { url?: string } | null }>;
   products: unknown;
   targetAudience: unknown;
   tone: string[];
-  topPerformingTopics: unknown;
-  topHooks: unknown;
-  recentPainPoints: string[];
 }
 
 export type EmbeddingSourceType =
@@ -49,7 +46,6 @@ export class BrandBrainService {
 
   async getContextForTask(
     brandId: string,
-    _taskType: string,
     taskContext: string,
     topK = 10,
   ): Promise<BrandContext> {
@@ -57,35 +53,23 @@ export class BrandBrainService {
       where: { id: brandId, deletedAt: null },
     });
     if (!brand) {
-      throw new Error(`Brand ${brandId} not found`);
+      throw new NotFoundException("That brand does not exist.");
     }
 
-    // Vector search. Falls back to an empty chunk list if embedding fails or the
-    // brand has no embeddings yet (fresh onboarding) — never blocks the caller.
+    // Vector search first; keyword search when there is no embedding provider,
+    // it fails, or nothing has been embedded yet.
     let relevantChunks: BrandContext["relevantChunks"] = [];
-    try {
-      const { vectors } = await this.models.embed([taskContext]);
-      const queryVec = vectors[0];
-      if (queryVec) {
-        relevantChunks = await this.searchEmbeddings(brandId, queryVec, topK);
+    if (this.models.canEmbed) {
+      try {
+        const { vectors } = await this.models.embed([taskContext]);
+        if (vectors[0]) relevantChunks = await this.searchEmbeddings(brandId, vectors[0], topK);
+      } catch (err) {
+        this.logger.warn(`Vector search failed for brand ${brandId}: ${(err as Error).message}`);
       }
-    } catch (err) {
-      this.logger.warn(
-        `Embedding retrieval failed for brand ${brandId}; proceeding without chunks: ${
-          (err as Error).message
-        }`,
-      );
     }
-
-    const painPoints = Array.isArray(brand.audiencePainPoints)
-      ? (brand.audiencePainPoints as unknown[])
-          .slice(0, 5)
-          .map((p) =>
-            typeof p === "string"
-              ? p
-              : ((p as { text?: string }).text ?? JSON.stringify(p)),
-          )
-      : [];
+    if (relevantChunks.length === 0) {
+      relevantChunks = await this.searchKeywords(brandId, taskContext, topK);
+    }
 
     return {
       brandId,
@@ -94,9 +78,6 @@ export class BrandBrainService {
       products: brand.products,
       targetAudience: brand.targetAudience,
       tone: brand.toneAdjectives ?? [],
-      topPerformingTopics: brand.topPerformingTopics,
-      topHooks: brand.topPerformingHooks,
-      recentPainPoints: painPoints,
     };
   }
 
@@ -113,7 +94,7 @@ export class BrandBrainService {
   ): Promise<BrandContext["relevantChunks"]> {
     const literal = toVectorLiteral(queryVec);
     const rows = await this.prisma.$queryRaw<
-      Array<{ content_chunk: string; metadata: unknown; score: number }>
+      ChunkRow[]
     >(Prisma.sql`
       SELECT content_chunk, metadata,
              1 - (embedding <=> ${literal}::vector) AS score
@@ -122,54 +103,98 @@ export class BrandBrainService {
       ORDER BY embedding <=> ${literal}::vector
       LIMIT ${topK}
     `);
-    return rows.map((r) => ({
-      content: r.content_chunk,
-      score: Number(r.score),
-      metadata: r.metadata,
-    }));
+    return rows.map(toChunk);
+  }
+
+  /** Any shared word counts; the best matches come first. */
+  private async searchKeywords(
+    brandId: string,
+    query: string,
+    topK: number,
+  ): Promise<BrandContext["relevantChunks"]> {
+    const rows = await this.prisma.$queryRaw<ChunkRow[]>(Prisma.sql`
+      WITH q AS (
+        SELECT NULLIF(replace(plainto_tsquery('english', ${query})::text, '&', '|'), '')::tsquery AS terms
+      )
+      SELECT content_chunk, metadata,
+             COALESCE(ts_rank(to_tsvector('english', content_chunk), q.terms), 0) AS score
+      FROM brand_embeddings, q
+      WHERE brand_id = ${brandId}::uuid
+      ORDER BY score DESC, created_at DESC
+      LIMIT ${topK}
+    `);
+    return rows.map(toChunk);
   }
 
   /**
-   * Chunk → embed → store. Returns the created embedding row ids so callers
-   * (brand_files, website scrape, writing samples) can back-reference them.
+   * Chunk, embed when possible, and store. Replaces what the same source stored
+   * before, in one transaction, so a re-sync neither duplicates nor leaves a gap.
    */
   async ingestText(
     brandId: string,
     text: string,
     sourceType: EmbeddingSourceType,
     sourceId?: string,
-    metadata?: Prisma.InputJsonValue,
+    metadata: { url?: string; title?: string } = {},
   ): Promise<string[]> {
     const chunks = chunkText(text);
-    if (chunks.length === 0) return [];
+    const vectors = this.models.canEmbed && chunks.length ? (await this.models.embed(chunks)).vectors : [];
 
-    const { vectors } = await this.models.embed(chunks);
-    const ids: string[] = [];
-
-    // Insert one row per chunk. Raw SQL because of the vector column.
-    for (let i = 0; i < chunks.length; i++) {
-      const vec = vectors[i];
-      const chunk = chunks[i];
-      if (!vec || chunk === undefined) continue;
-      const literal = toVectorLiteral(vec);
-      const [row] = await this.prisma.$queryRaw<Array<{ id: string }>>(
-        Prisma.sql`
-          INSERT INTO brand_embeddings
-            (brand_id, source_type, source_id, content_chunk, embedding, metadata)
-          VALUES (
-            ${brandId}::uuid, ${sourceType}, ${sourceId ?? null}::uuid,
-            ${chunk}, ${literal}::vector, ${JSON.stringify(metadata ?? {})}::jsonb
-          )
-          RETURNING id
-        `,
-      );
-      if (row) ids.push(row.id);
-    }
-
-    this.logger.log(
-      `Ingested ${ids.length} chunks for brand ${brandId} (source=${sourceType})`,
+    const ids = await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`
+          DELETE FROM brand_embeddings
+          WHERE brand_id = ${brandId}::uuid AND source_type = ${sourceType}
+            AND source_id IS NOT DISTINCT FROM ${sourceId ?? null}::uuid
+            AND metadata->>'url' IS NOT DISTINCT FROM ${metadata.url ?? null}`;
+        const created: string[] = [];
+        for (const [i, chunk] of chunks.entries()) {
+          const vec = vectors[i];
+          const [row] = await tx.$queryRaw<Array<{ id: string }>>`
+            INSERT INTO brand_embeddings (brand_id, source_type, source_id, content_chunk, embedding, metadata)
+            VALUES (${brandId}::uuid, ${sourceType}, ${sourceId ?? null}::uuid, ${chunk},
+                    ${vec ? toVectorLiteral(vec) : null}::vector, ${JSON.stringify(metadata)}::jsonb)
+            RETURNING id`;
+          if (row) created.push(row.id);
+        }
+        return created;
+      },
+      { timeout: 60_000 },
     );
+    this.logger.log(`Stored ${ids.length} chunks for brand ${brandId} (${sourceType})`);
     return ids;
+  }
+
+  /** Drops pages that are gone, so old facts cannot back up a new claim. */
+  async forgetWebsiteExcept(brandId: string, urls: string[]): Promise<void> {
+    await this.prisma.$executeRaw`
+      DELETE FROM brand_embeddings
+      WHERE brand_id = ${brandId}::uuid AND source_type = 'website'
+        AND NOT (metadata->>'url' = ANY(${urls}))`;
+  }
+
+  /**
+   * Everything the brand has actually told us, for checking facts against. The
+   * AI-written summary is left out: a model must not be its own source.
+   */
+  async getEvidence(brandId: string): Promise<Array<{ text: string; url?: string }>> {
+    const brand = await this.prisma.brand.findUniqueOrThrow({ where: { id: brandId } });
+    const chunks = await this.prisma.brandEmbedding.findMany({
+      where: { brandId, sourceType: { in: ["website", "file"] } },
+      select: { contentChunk: true, metadata: true },
+      take: 1000,
+    });
+    const { products, targetAudience, competitors, faqs, objections, mission } = brand;
+    const typed = Object.values({ products, targetAudience, competitors, faqs, objections, mission })
+      .filter((v) => v != null)
+      .map((v) => ({ text: typeof v === "string" ? v : JSON.stringify(v) }));
+    return [
+      ...typed,
+      ...chunks.map((c) => ({
+        text: c.contentChunk,
+        url: (c.metadata as { url?: string } | null)?.url,
+      })),
+    ];
   }
 
   /**
@@ -182,7 +207,7 @@ export class BrandBrainService {
     const brand = await this.prisma.brand.findFirst({
       where: { id: brandId, deletedAt: null },
     });
-    if (!brand) throw new Error(`Brand ${brandId} not found`);
+    if (!brand) throw new NotFoundException("That brand does not exist.");
 
     const embeddingCount = await this.prisma.brandEmbedding.count({
       where: { brandId },
@@ -203,3 +228,15 @@ export class BrandBrainService {
     });
   }
 }
+
+interface ChunkRow {
+  content_chunk: string;
+  metadata: { url?: string } | null;
+  score: number;
+}
+
+const toChunk = (r: ChunkRow): BrandContext["relevantChunks"][number] => ({
+  content: r.content_chunk,
+  score: Number(r.score),
+  metadata: r.metadata,
+});

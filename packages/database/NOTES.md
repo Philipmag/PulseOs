@@ -43,4 +43,4 @@ fine choice if you want lower index build memory.
 Prisma (as of v6) can't express `vector(n)` columns or ANN indexes in `schema.prisma`. The
 column is declared as `Unsupported("vector(1536)")` so the generated client stays type-safe
 everywhere else, and the real column type + index are applied by
-`prisma/migrations/00000000000000_pgvector_setup/migration.sql`.
+`prisma/migrations/20261225000000_init/migration.sql`.

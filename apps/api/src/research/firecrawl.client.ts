@@ -39,6 +39,7 @@ export class FirecrawlClient {
             authorization: `Bearer ${this.apiKey}`,
           },
           body: JSON.stringify({ url, formats: ["markdown"] }),
+          signal: AbortSignal.timeout(60_000),
         });
 
         if (res.status === 429 || res.status >= 500) {

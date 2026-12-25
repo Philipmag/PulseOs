@@ -38,3 +38,6 @@ prisma/*.db
 
 # Temporal / local infra volumes
 .volumes/
+
+# Uploaded files on a single-server install
+data/

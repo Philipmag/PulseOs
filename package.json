@@ -15,8 +15,10 @@
     "typecheck": "turbo run typecheck",
     "db:generate": "pnpm --filter @pulseos/database generate",
     "db:migrate": "pnpm --filter @pulseos/database migrate:deploy",
-    "infra:up": "docker compose up -d",
-    "infra:down": "docker compose down"
+    "infra:up": "docker compose up -d postgres redis",
+    "infra:down": "docker compose down",
+    "test:int": "pnpm --filter @pulseos/api test:int",
+    "start": "pnpm --filter @pulseos/api start"
   },
   "devDependencies": {
     "turbo": "^2.3.3",

@@ -2,6 +2,9 @@ import { Test } from "@nestjs/testing";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import request from "supertest";
 import { FakeInternet, SITE, type Prompt } from "./harness.js";
@@ -57,6 +60,8 @@ beforeAll(async () => {
     EMBEDDINGS_ENABLED: "false",
     ALLOW_PRIVATE_NETWORK: "true",
     PUBLIC_URL: "https://app.example.com",
+    DATA_DIR: mkdtempSync(join(tmpdir(), "pulseos-")),
+    AWS_ACCESS_KEY_ID: "",
     ALLOW_SIGNUP: "true",
     ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
   });
@@ -108,6 +113,22 @@ describe("brand from a URL", () => {
     expect(brand).toMatchObject({ industry: "Invoicing", voiceRules: ["Short sentences."] });
     expect(brand.companyDescription).toContain("freelance designers");
     expect(brand.products[0].price).toBeUndefined(); // $49 is not on the site.
+  });
+
+  it("reads an uploaded file, with no storage service set up", async () => {
+    const up = await api().post(`/brands/${brandId}/files`).attach("file", Buffer.from("Tallybird was founded in Leeds by two illustrators."), "../../notes.txt");
+    expect(up.status).toBe(201);
+    await api().post(`/brands/${brandId}/sync`);
+    let text: string | null = null;
+    for (let i = 0; i < 100 && !text; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      text = (await prisma.brandFile.findUniqueOrThrow({ where: { id: up.body.data.id } })).extractedText;
+    }
+    expect(text).toContain("Leeds");
+    for (let i = 0; i < 100; i++) {
+      if ((await api().get(`/brands/${brandId}/sync`)).body.data.status === "completed") break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
   });
 
   it("does not duplicate stored text when read again", async () => {

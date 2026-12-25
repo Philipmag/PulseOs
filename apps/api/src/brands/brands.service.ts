@@ -44,7 +44,7 @@ export class BrandsService {
   async update(id: string, input: UpdateBrandInput): Promise<Brand> {
     await this.findOne(id); // 404 if missing/soft-deleted
 
-    // Any structured-data update bumps brain_version so the moat's freshness is
+    // Any structured-data update bumps brain_version so its freshness is
     // tracked (mirrors the Learning Engine's version increments).
     const data: Prisma.BrandUpdateInput = {
       ...input,

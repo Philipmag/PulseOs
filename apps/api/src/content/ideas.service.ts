@@ -98,7 +98,7 @@ export class IdeasService {
 
   /** Best first. `score` holds the rank within its batch, not an invented rating. */
   async generate(brandId: string) {
-    const [context, signals, recent, dismissed, guide] = await Promise.all([
+    const [context, signals, recent, dismissed, guide, waiting] = await Promise.all([
       this.brain.getContextForTask(brandId, "customer problems, product benefits, common questions", 8),
       this.signals(brandId),
       this.prisma.contentItem.findMany({
@@ -114,6 +114,7 @@ export class IdeasService {
         select: { topic: true },
       }),
       this.learning.guidance(brandId),
+      this.list(brandId),
     ]);
     if (!context.summary && context.relevantChunks.length === 0 && signals.length === 0) {
       throw new BadRequestException("Tell us about the brand first: add a website, a file or a customer comment.");
@@ -135,7 +136,7 @@ export class IdeasService {
               `## Company\n${context.summary ?? ""}\n${context.relevantChunks.map((c) => c.content.slice(0, 1200)).join("\n---\n")}`,
               used.length ? `## Customer comments\n${used.map((s, i) => `[S${i + 1}] ${s.rawContent.slice(0, 600)}`).join("\n")}` : "",
               guide.lines.length ? `## What has worked\n${guide.lines.join("\n")}` : "",
-              `## Already covered\n${recent.map((r) => (r.traits as { topic?: string } | null)?.topic).filter(Boolean).join(", ") || "nothing"}`,
+              `## Already covered\n${recent.map((r) => (r.traits as { topic?: string } | null)?.topic).concat(waiting.map((w) => w.topic)).filter(Boolean).join("; ") || "nothing"}`,
               dismissed.length ? `## Turned down by the owner\n${dismissed.map((d) => d.topic).join("; ")}` : "",
               'Return JSON {"ideas": [{"topic": "a working headline", "angle": "the point it makes", ' +
                 '"why": "one plain sentence on why this matters to customers now", "signals": ["S1"]}]}. ' +
@@ -148,9 +149,11 @@ export class IdeasService {
       },
       ideasSchema,
     );
+    const key = (s: string): string => s.toLowerCase().replace(/\W+/g, " ").trim();
+    const known = new Set(waiting.map((w) => key(w.topic)));
     const generatedAt = new Date();
     await this.prisma.opportunityScore.createMany({
-      data: data.ideas.map((idea, i) => ({
+      data: data.ideas.filter((idea) => !known.has(key(idea.topic))).map((idea, i) => ({
         brandId,
         topic: idea.topic,
         score: i + 1,

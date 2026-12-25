@@ -27,7 +27,7 @@ export type EmbeddingSourceType =
   | "performance_feedback";
 
 /**
- * BrandBrainService — the moat's read/write API.
+ * BrandBrainService: reads and writes what we know about a brand.
  *
  * READ:  getContextForTask() assembles structured brand data + the top-k most
  *        relevant embedding chunks for a task. Every AI call goes through this

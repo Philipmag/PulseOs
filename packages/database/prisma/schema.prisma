@@ -57,7 +57,7 @@ model ApiToken {
   @@map("api_tokens")
 }
 
-// ─────────────────────────── BRAND BRAIN (the moat) ───────────────────────────
+// ─────────────────────────── BRAND BRAIN ───────────────────────────
 
 model Brand {
   id         String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid

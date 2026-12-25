@@ -11,10 +11,11 @@ import type { AppConfig } from "../config/configuration.js";
 @Injectable()
 export class TranscriptionService {
   private readonly apiKey: string | undefined;
-  private readonly endpoint = "https://api.openai.com/v1/audio/transcriptions";
+  private readonly endpoint: string;
 
   constructor(config: ConfigService<AppConfig, true>) {
     this.apiKey = config.get<string>("OPENAI_API_KEY");
+    this.endpoint = `${config.get<string>("OPENAI_BASE_URL")}/audio/transcriptions`;
   }
 
   async transcribe(
@@ -37,6 +38,7 @@ export class TranscriptionService {
       method: "POST",
       headers: { authorization: `Bearer ${this.apiKey}` },
       body: form,
+      signal: AbortSignal.timeout(300_000),
     });
     if (!res.ok) {
       const body = await res.text();

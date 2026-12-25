@@ -1,6 +1,7 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { BadGatewayException, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createHash } from "node:crypto";
+import type { output, ZodTypeAny } from "zod";
 import type { AppConfig } from "../config/configuration.js";
 import { AnthropicProvider } from "./providers/anthropic.provider.js";
 import { OpenAIProvider } from "./providers/openai.provider.js";
@@ -33,6 +34,7 @@ export class ModelRouter {
   private readonly embeddingDimensions: number;
 
   private static readonly TASK_TIER: Record<TaskType, ModelTier> = {
+    brand_profile: "primary",
     brand_summary: "primary",
     strategy_generation: "primary",
     performance_analysis: "primary",
@@ -48,10 +50,10 @@ export class ModelRouter {
     const openaiKey = this.config.get<string>("OPENAI_API_KEY");
 
     if (anthropicKey) {
-      this.providers.set("anthropic", new AnthropicProvider(anthropicKey));
+      this.providers.set("anthropic", new AnthropicProvider(anthropicKey, this.config.get("ANTHROPIC_BASE_URL")));
     }
     if (openaiKey) {
-      this.providers.set("openai", new OpenAIProvider(openaiKey));
+      this.providers.set("openai", new OpenAIProvider(openaiKey, this.config.get("OPENAI_BASE_URL")));
     }
 
     this.primaryModel = this.config.get<string>("MODEL_PRIMARY") ?? "claude-sonnet-4-6";
@@ -70,10 +72,7 @@ export class ModelRouter {
     const promptHash = ModelRouter.hashPrompt(req.messages);
     const started = Date.now();
 
-    const result = await provider.complete(model, req.messages, {
-      maxTokens: req.maxTokens ?? 2048,
-      temperature: req.temperature ?? 0.7,
-    });
+    const result = await provider.complete(model, req.messages, req.maxTokens ?? 8000);
 
     this.logger.debug(
       `task=${req.task} tier=${tier} model=${model} ` +
@@ -85,20 +84,37 @@ export class ModelRouter {
   }
 
   /**
-   * Completion constrained to JSON. Many modules (audience extraction, strategy,
-   * SEO metadata) need structured output; this centralises the parse + repair.
+   * Completion validated against a schema. If the answer does not fit, the model
+   * sees what was wrong and gets one more try.
    */
-  async completeStructured<T>(req: CompletionRequest): Promise<T> {
-    const guarded: ChatMessage[] = [
+  async completeStructured<S extends ZodTypeAny>(
+    req: CompletionRequest,
+    schema: S,
+  ): Promise<{ data: output<S>; model: string; promptHash: string }> {
+    const messages: ChatMessage[] = [
+      { role: "system", content: "Return only valid JSON. No markdown fences and no other text." },
       ...req.messages,
-      {
-        role: "system",
-        content:
-          "Return ONLY valid JSON. No markdown fences, no prose before or after.",
-      },
     ];
-    const { text } = await this.complete({ ...req, messages: guarded });
-    return ModelRouter.parseJson<T>(text);
+    let problem = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await this.complete({ ...req, messages });
+      try {
+        const data = schema.parse(ModelRouter.parseJson(result.text)) as output<S>;
+        return { data, model: result.model, promptHash: result.promptHash };
+      } catch (err) {
+        problem = (err as Error).message.slice(0, 1000);
+        messages.push(
+          { role: "assistant", content: result.text || "(empty)" },
+          { role: "user", content: `That did not fit the format: ${problem}\nReturn the corrected JSON only.` },
+        );
+      }
+    }
+    throw new BadGatewayException("The model's answer could not be used. Try again.", { cause: problem });
+  }
+
+  /** False means retrieval uses keyword search instead. */
+  get canEmbed(): boolean {
+    return this.providers.has("openai") && this.config.get<boolean>("EMBEDDINGS_ENABLED") !== false;
   }
 
   /** Embed one or more texts. Dimension is pinned by config for pgvector index fit. */
@@ -148,7 +164,7 @@ export class ModelRouter {
     return createHash("sha256").update(canonical).digest("hex");
   }
 
-  private static parseJson<T>(text: string): T {
+  static parseJson<T = unknown>(text: string): T {
     const cleaned = text
       .trim()
       .replace(/^```(?:json)?/i, "")

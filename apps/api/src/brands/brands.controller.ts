@@ -1,16 +1,9 @@
-import {
-  Body,
-  Controller,
-  Get,
-  HttpCode,
-  Param,
-  Post,
-  Put,
-} from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put } from "@nestjs/common";
+import { CurrentUser, SessionOnly, type AuthUser } from "../auth/auth.types.js";
 import { ZodValidationPipe } from "../common/validation/zod-validation.pipe.js";
-import { BrandsService } from "./brands.service.js";
-import { BrandBrainService } from "./brand-brain.service.js";
 import { BrandBrainQueueService } from "../queue/brand-brain-queue.service.js";
+import { BrandBrainService } from "./brand-brain.service.js";
+import { BrandsService } from "./brands.service.js";
 import {
   createBrandSchema,
   updateBrandSchema,
@@ -18,16 +11,7 @@ import {
   type UpdateBrandInput,
 } from "./dto/brand.dto.js";
 
-/**
- * Phase 4 — Brand Brain endpoints (subset live now):
- *   POST /brands                  create brand
- *   GET  /brands/:id              get brand + brain summary
- *   PUT  /brands/:id              update brand fields
- *   GET  /brands/:id/brain-health completeness score
- *
- * Auth: the userId will come from the Clerk JWT guard once auth is wired. Until
- * then it is read from a header so the endpoint is exercisable end-to-end.
- */
+/** Ownership of :brandId is checked by AuthGuard. */
 @Controller("brands")
 export class BrandsController {
   constructor(
@@ -36,39 +20,56 @@ export class BrandsController {
     private readonly buildQueue: BrandBrainQueueService,
   ) {}
 
-  @Post()
-  create(
-    @Body(new ZodValidationPipe(createBrandSchema)) body: CreateBrandInput,
-    // TODO: replace with @CurrentUser() from Clerk guard.
-    @Body("userId") userId = "00000000-0000-0000-0000-000000000000",
-  ) {
-    return this.brands.create(userId, body);
+  @Get()
+  list(@CurrentUser() user: AuthUser) {
+    return this.brands.list(user.id);
   }
 
-  @Get(":id")
-  findOne(@Param("id") id: string) {
+  /** Creates the brand and starts reading its website straight away. */
+  @Post()
+  async create(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(createBrandSchema)) body: CreateBrandInput,
+  ) {
+    const brand = await this.brands.create(user.id, body);
+    if (brand.websiteUrl) await this.buildQueue.enqueueBuild(brand.id, true);
+    return brand;
+  }
+
+  @Get(":brandId")
+  findOne(@Param("brandId") id: string) {
     return this.brands.findOne(id);
   }
 
-  @Put(":id")
+  @Put(":brandId")
   update(
-    @Param("id") id: string,
+    @Param("brandId") id: string,
     @Body(new ZodValidationPipe(updateBrandSchema)) body: UpdateBrandInput,
   ) {
     return this.brands.update(id, body);
   }
 
-  @Get(":id/brain-health")
-  brainHealth(@Param("id") id: string) {
+  @SessionOnly()
+  @Delete(":brandId")
+  async remove(@Param("brandId") id: string) {
+    await this.brands.softDelete(id);
+    return { deleted: true };
+  }
+
+  @Get(":brandId/brain-health")
+  brainHealth(@Param("brandId") id: string) {
     return this.brain.computeBrainHealth(id);
   }
 
-  /** Re-scan website + rebuild the Brand Brain (enqueues a worker job). */
-  @Post(":id/sync")
+  /** Reads the website and files again. */
+  @Post(":brandId/sync")
   @HttpCode(202)
-  async sync(@Param("id") id: string) {
-    await this.brands.findOne(id); // 404 if missing
-    const jobId = await this.buildQueue.enqueueBuild(id, false);
-    return { queued: true, jobId };
+  async sync(@Param("brandId") id: string) {
+    return { queued: true, jobId: await this.buildQueue.enqueueBuild(id, false) };
+  }
+
+  @Get(":brandId/sync")
+  async syncStatus(@Param("brandId") id: string) {
+    return this.brands.latestJob(id);
   }
 }

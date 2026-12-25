@@ -18,18 +18,33 @@ export class BrandsService {
     });
   }
 
+  list(userId: string): Promise<Brand[]> {
+    return this.prisma.brand.findMany({
+      where: { userId, deletedAt: null },
+      orderBy: { createdAt: "asc" },
+    });
+  }
+
+  latestJob(brandId: string) {
+    return this.prisma.systemJob.findFirst({
+      where: { brandId, jobType: "brand_brain_update" },
+      orderBy: { createdAt: "desc" },
+      select: { status: true, progress: true, error: true, output: true, createdAt: true },
+    });
+  }
+
   async findOne(id: string): Promise<Brand> {
     const brand = await this.prisma.brand.findFirst({
       where: { id, deletedAt: null },
     });
-    if (!brand) throw new NotFoundException(`Brand ${id} not found`);
+    if (!brand) throw new NotFoundException("That brand does not exist.");
     return brand;
   }
 
   async update(id: string, input: UpdateBrandInput): Promise<Brand> {
     await this.findOne(id); // 404 if missing/soft-deleted
 
-    // Any structured-data update bumps brain_version so the moat's freshness is
+    // Any structured-data update bumps brain_version so its freshness is
     // tracked (mirrors the Learning Engine's version increments).
     const data: Prisma.BrandUpdateInput = {
       ...input,
@@ -40,7 +55,6 @@ export class BrandsService {
       faqs: toJson(input.faqs),
       objections: toJson(input.objections),
       brainVersion: { increment: 1 },
-      lastSyncedAt: new Date(),
     };
 
     return this.prisma.brand.update({ where: { id }, data });

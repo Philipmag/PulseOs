@@ -14,13 +14,27 @@
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
     "db:generate": "pnpm --filter @pulseos/database generate",
-    "db:migrate": "pnpm --filter @pulseos/database migrate:dev",
-    "infra:up": "docker compose up -d",
-    "infra:down": "docker compose down"
+    "db:migrate": "pnpm --filter @pulseos/database migrate:deploy",
+    "infra:up": "docker compose up -d postgres redis",
+    "infra:down": "docker compose down",
+    "test:int": "pnpm --filter @pulseos/api test:int",
+    "start": "pnpm --filter @pulseos/api start"
   },
   "devDependencies": {
     "turbo": "^2.3.3",
     "typescript": "^5.7.2",
     "prettier": "^3.4.2"
+  },
+  "pnpm": {
+    "overrides": {
+      "proxy-addr@<2.0.8": "^2.0.8",
+      "multer@<2.5.0": "^2.5.0",
+      "lodash@<4.18.0": "^4.18.0",
+      "@xmldom/xmldom@<0.8.15": "^0.8.15",
+      "body-parser@<1.20.9": "^1.20.9",
+      "qs@<6.16.1": "^6.16.1",
+      "effect@<3.22.1": "^3.22.1",
+      "semver@>=7 <7.8.6": "^7.8.6"
+    }
   }
 }

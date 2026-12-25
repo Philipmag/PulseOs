@@ -7,7 +7,8 @@ import { BrandBrainService } from "../brands/brand-brain.service.js";
 import { BrandSummaryService } from "../brands/brand-summary.service.js";
 import { FileExtractionService } from "../files/file-extraction.service.js";
 import { StorageService } from "../storage/storage.service.js";
-import { FirecrawlClient } from "../research/firecrawl.client.js";
+import { BrandProfileService } from "../brands/brand-profile.service.js";
+import { WebsiteClient } from "../research/website.client.js";
 import { QUEUES, type BrandBrainBuildPayload } from "../queue/queue.constants.js";
 
 /**
@@ -30,7 +31,8 @@ export class BrandBrainBuildProcessor extends WorkerHost {
     private readonly summaries: BrandSummaryService,
     private readonly extraction: FileExtractionService,
     private readonly storage: StorageService,
-    private readonly firecrawl: FirecrawlClient,
+    private readonly website: WebsiteClient,
+    private readonly profiles: BrandProfileService,
   ) {
     super();
   }
@@ -43,36 +45,36 @@ export class BrandBrainBuildProcessor extends WorkerHost {
     });
 
     try {
-      const brand = await this.prisma.brand.findFirstOrThrow({
+      let brand = await this.prisma.brand.findFirstOrThrow({
         where: { id: brandId, deletedAt: null },
       });
       const excerpts: string[] = [];
       let chunkCount = 0;
 
-      // 1) Website scrape → embed (best-effort; never blocks the build).
+      const warnings: string[] = [];
+
+      // 1) Website → stored text and a filled-in profile. A site that cannot be
+      // read is reported to the owner, not fatal: files and typed facts still work.
       await this.jobs.progress(tracked.id, 10);
-      if (brand.websiteUrl && this.firecrawl.configured) {
+      if (brand.websiteUrl) {
         try {
-          const scraped = await this.firecrawl.scrape(brand.websiteUrl);
-          if (scraped.markdown) {
-            const ids = await this.brain.ingestText(
-              brandId,
-              scraped.markdown,
-              "website",
-              undefined,
-              { url: scraped.url, title: scraped.title ?? null },
-            );
-            chunkCount += ids.length;
-            excerpts.push(scraped.markdown);
-            await this.prisma.brand.update({
-              where: { id: brandId },
-              data: { lastSyncedAt: new Date() },
+          const pages = await this.website.read(brand.websiteUrl);
+          await this.brain.forgetWebsiteExcept(brandId, pages.map((p) => p.url));
+          for (const page of pages) {
+            const ids = await this.brain.ingestText(brandId, page.text, "website", undefined, {
+              url: page.url,
+              title: page.title,
             });
+            chunkCount += ids.length;
+            excerpts.push(page.text);
           }
+          await this.jobs.progress(tracked.id, 25);
+          if (pages.length > 0) brand = await this.profiles.fillFromPages(brand, pages);
+          else warnings.push("Your website had almost no readable text.");
         } catch (err) {
-          this.logger.warn(
-            `Website scrape failed for ${brandId}: ${(err as Error).message}`,
-          );
+          const reason = (err as Error).message;
+          this.logger.warn(`Website read failed for ${brandId}: ${reason}`);
+          warnings.push(`We could not read your website: ${reason}`);
         }
       }
 
@@ -101,6 +103,7 @@ export class BrandBrainBuildProcessor extends WorkerHost {
           this.logger.warn(
             `File extraction failed (${file.fileName}): ${(err as Error).message}`,
           );
+          warnings.push(`We could not read ${file.fileName}.`);
         }
       }
 
@@ -140,7 +143,7 @@ export class BrandBrainBuildProcessor extends WorkerHost {
         },
       });
 
-      await this.jobs.complete(tracked.id, { chunks: chunkCount });
+      await this.jobs.complete(tracked.id, { chunks: chunkCount, warnings });
       this.logger.log(
         `Brand Brain built for ${brandId}: ${chunkCount} chunks embedded.`,
       );

@@ -7,11 +7,28 @@ on:
     branches: [main]
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
-  build-test:
+  test:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: pulseos
+          POSTGRES_PASSWORD: pulseos
+          POSTGRES_DB: pulseos_test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U pulseos" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: postgresql://pulseos:pulseos@localhost:5432/pulseos_test
+      TEST_DATABASE_URL: postgresql://pulseos:pulseos@localhost:5432/pulseos_test
+      REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -19,14 +36,19 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Generate Prisma client
-        run: pnpm --filter @pulseos/database generate
-      - name: Build database package
-        run: pnpm --filter @pulseos/database build
-      - name: Typecheck
-        run: pnpm -r typecheck
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+      - run: pnpm -r build
+      - run: pnpm -r typecheck
+      - run: pnpm -r test
+      - name: Migrate an empty database
+        run: pnpm db:migrate
+      - name: Migrations match the schema
+        run: pnpm --filter @pulseos/database exec prisma migrate status
+      - run: pnpm test:int
 
-      - name: Test
-        run: pnpm -r test
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t pulseos .

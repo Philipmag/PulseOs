@@ -14,9 +14,8 @@ import type { AppConfig } from "../config/configuration.js";
  *
  *     iv.authTag.ciphertext
  *
- * The key comes from ENCRYPTION_KEY (base64, 32 bytes). In production this key
- * should be delivered by KMS (KMS_KEY_ID) rather than a raw env var; the
- * interface here is the seam where that swap happens.
+ * The key comes from ENCRYPTION_KEY (base64, 32 bytes). Losing or changing it
+ * means every channel has to be connected again.
  */
 @Injectable()
 export class EncryptionService {

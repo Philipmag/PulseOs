@@ -8,7 +8,7 @@ import { loadConfig } from "./configuration.js";
     NestConfigModule.forRoot({
       isGlobal: true,
       // Validate & coerce the whole environment once, at boot.
-      validate: () => loadConfig(),
+      validate: (env) => loadConfig(env),
     }),
   ],
 })
